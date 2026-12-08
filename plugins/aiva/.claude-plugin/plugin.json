@@ -1,0 +1,16 @@
+{
+  "name": "aiva",
+  "version": "0.0.2",
+  "author": {
+    "name": "Apifonica"
+  },
+  "description": "Work with AIVA (Apifonica Voice Agents, v3) through the Apifonica API with your own API key: scenarios, agents, routings, contacts, segments, automations, test calls. Keys stay in the system key store (macOS Keychain, Windows Credential Manager, Linux Secret Service).",
+  "mcpServers": {
+    "aiva-mcp": {
+      "command": "python3",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/mcp/server.py"
+      ]
+    }
+  }
+}
