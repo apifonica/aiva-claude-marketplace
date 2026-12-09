@@ -268,6 +268,13 @@ def review_lessons(cache, secs, since):
         print(due)
 
 
+def key_level():
+    try:
+        return auth.resolve(None)[1].get("level")
+    except SystemExit:
+        return None
+
+
 def review_guides(cache, secs, since, host, docs):
     """The references of the guides that do not resolve against the running specification and the
     portal copy, and the operations the guides name that a new changelog section changes."""
@@ -282,8 +289,11 @@ def review_guides(cache, secs, since, host, docs):
         print("\nguides: no usable copy of the portal guides; not checked")
         return
     where, api, _ = g.source()
-    problems = guides.check(g, set(ops), schemas, pages)
+    account_key = key_level() in ("account", "unknown")
+    problems = guides.check(g, set(ops), schemas, pages, skip=("tenant/",) if account_key else ())
     skipped = [k for k, v in (("operations (no cached specification or no PyYAML)", ops), ("portal pages (no portal copy)", pages)) if not v]
+    if account_key:
+        skipped.append("tenant guides (account key)")
     print(f"\nguides: {where}, checked against API {api}" + (f"; not compared: {', '.join(skipped)}" if skipped else ""))
     for line in problems:
         print(f"  {line}")
@@ -396,16 +406,25 @@ def cmd_report(a):
     host = urllib.parse.urlparse(prof.get("base", auth.DEFAULT_BASE)).hostname or "?"
     idx = guides.Guides(HOME, host, "").cached_index() or {}
     logs = sorted((HOME / "work").rglob("[0-9][0-9][0-9]-*.json"), key=lambda f: f.stat().st_mtime)[-a.last:]
-    rows, api = [], "?"
+    api, failed, ok = "?", [], {}
     for f in logs:
         try:
             rec = json.loads(f.read_text())
         except (ValueError, OSError):
             continue
         api = rec.get("api", api)
-        req = rec.get("request") or {}
-        rows.append(f"| {rec.get('time', '?')} | `{rec.get('operation', '?')}` | {req.get('method', '?')} | "
-                    f"{rec.get('status', '?')} | {answer_error(rec.get('response')).replace('|', '/')} |")
+        op, method, status = rec.get("operation", "?"), (rec.get("request") or {}).get("method", "?"), rec.get("status", "?")
+        if isinstance(status, int) and status < 400:
+            ok[op] = ok.get(op, 0) + 1
+            continue
+        key = (op, method, status, answer_error(rec.get("response")).replace("|", "/"))
+        if failed and failed[-1][0] == key:
+            failed[-1][2], failed[-1][3] = rec.get("time", "?"), failed[-1][3] + 1
+        else:
+            failed.append([key, rec.get("time", "?"), rec.get("time", "?"), 1])
+    rows = [f"| {t1}{'' if n == 1 else ' … ' + t2} | `{op}` | {m} | {st} | {n} | {err} |"
+            for (op, m, st, err), t1, t2, n in failed]
+    total = sum(ok.values()) + sum(x[3] for x in failed)
     week = time.strftime("%Y-%m-%d", time.localtime(time.time() - 7 * 86400))
     lessons = []
     for x in lesson_list():
@@ -417,17 +436,24 @@ def cmd_report(a):
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join([
         "# AIVA plugin feedback", "",
+        "## Summary", "", "<to be written: one to three lines, the problem and where it is>", "",
         "## What happened", "", "<to be written: what the user tried, what they expected, where it failed>", "",
+        "## Findings", "",
+        "### Plugin", "", "<to be written: scripts, MCP tools, install; or none>", "",
+        "### Platform", "", "<to be written: API answers and behaviour; or none>", "",
+        "### Guide", "", "<to be written: guide or docs page wrong or missing; or none>", "",
         "## Environment", "",
         f"- plugin: {guides.plugin_version()}",
         f"- API host: {host} · API version: {api}",
         f"- guides: API {idx.get('guides_api', '?')} · min plugin {idx.get('min_plugin', '?')}",
         f"- key level: {prof.get('level', 'unknown')}",
         f"- system: {sys.platform} · Python {sys.version.split()[0]} · through MCP: {'yes' if os.environ.get('AIVA_MCP') else 'no'}",
-        "", f"## Last {len(rows)} requests", "",
-        "| time | operation | method | status | error |", "|---|---|---|---|---|", *rows,
+        "", f"## Last {total} requests", "",
+        f"Succeeded: {', '.join(f'`{op}` ×{n}' for op, n in sorted(ok.items())) or 'none'}.", "",
+        "Failed (repeats in a row are one line):", "",
+        *(["| time | operation | method | status | count | error |", "|---|---|---|---|---|---|", *rows] if rows else ["none"]),
         "", "## Lessons added in the last 7 days", "", *(lessons or ["none"]), ""]))
-    print(f"wrote {out.relative_to(HOME)}: fill in What happened with home.py write --append, then show it to the user")
+    print(f"wrote {out.relative_to(HOME)}: fill in Summary, What happened and Findings, write the whole file back with home.py write, then show it to the user")
 
 
 def cmd_write(a):

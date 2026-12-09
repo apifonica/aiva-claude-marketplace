@@ -30,6 +30,12 @@ Add the marketplace by its link, then install `aiva` from it:
 https://github.com/apifonica/claude-marketplace
 ```
 
+If the search on the Plugins page does not find `aiva`, install it from a terminal:
+
+```text
+claude plugin install aiva@apifonica
+```
+
 On the first start the skill sets itself up and guides you through adding your API key.
 
 ## Examples

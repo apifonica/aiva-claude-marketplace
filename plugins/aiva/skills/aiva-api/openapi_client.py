@@ -79,10 +79,10 @@ class Client:
         return yaml.safe_load(current.read_text())
 
     def find(self, text):
-        """Operations whose id, path or summary contains the text."""
-        t = text.lower()
+        """Operations whose id, path and summary together contain every word of the text, in any order."""
+        words = text.lower().split()
         return [(oid, m, p, op.get("summary", "")) for oid, (m, p, op) in sorted(self.ops.items())
-                if t in oid.lower() or t in p.lower() or t in op.get("summary", "").lower()]
+                if all(w in f"{oid} {p} {op.get('summary', '')}".lower() for w in words)]
 
     def params(self, operation):
         """The parameters of an operation, $ref resolved, without the X-Account-Sid header."""
@@ -163,9 +163,10 @@ class Client:
                                          f"(the server ignores them); fields: {', '.join(top['properties'])}")
         return method, path
 
-    def guard(self, method="GET"):
+    def guard(self, method="GET", operation=None):
         """Refuse a request the key level cannot make, before it is sent."""
-        if os.environ.get("AIVA_READ_ONLY") and method.upper() != "GET":
+        stores_nothing = operation in self.ops and self.ops[operation][2].get("x-stores-nothing") is True
+        if os.environ.get("AIVA_READ_ONLY") and method.upper() != "GET" and not stores_nothing:
             raise RequestRefused(f"{method.upper()} is a write: this run is read only (MCP run_read); "
                                  "send it with run_write after the user's yes")
         level = self.profile.get("level")
@@ -237,7 +238,7 @@ class Client:
     def call(self, operation, path_params=None, query=None, body=None, form=None, files=None):
         parts = None if form is None and files is None else {**(form or {}), **(files or {})}
         method, path = self.check(operation, path_params, body, parts, query)
-        self.guard(method)
+        self.guard(method, operation)
         url_path = path
         for k, v in (path_params or {}).items():
             url_path = url_path.replace("{" + k + "}", urllib.parse.quote(str(v), safe=""))
@@ -315,7 +316,7 @@ class Client:
             if hit:
                 q = dict(urllib.parse.parse_qsl(path.split("?", 1)[1])) if "?" in path else None
                 self.check(oid, dict(zip(names, hit.groups())), body, query=q)
-                self.guard(method)
+                self.guard(method, oid)
                 status, resp = auth.request(self.profile_name, self.profile, method.upper(), path, body)
                 return self._finish(oid, method.upper(), path, body, status, resp)
         raise RequestRefused(f"no operation {method.upper()} {bare} in API {self.version}")
@@ -412,30 +413,41 @@ def _fill_null_properties(body):
     bricks = ((body or {}).get("constructor") or {}).get("bricks") if isinstance(body, dict) else None
     if not isinstance(bricks, dict):
         return body
-    n = 0
-    for versions in bricks.values():
+    filled = []
+    for kind, versions in bricks.items():
         for items in (versions or {}).values() if isinstance(versions, dict) else ():
             for b in items or ():
                 if isinstance(b, dict) and "properties" in b and b["properties"] is None:
                     b["properties"] = {}
-                    n += 1
-    if n:
-        print(f"note: {n} brick(s) had properties null; sent as {{}}", file=sys.stderr)
+                    filled.append(f"{kind} {b.get('id', '?')}")
+    if filled:
+        print(f"note: properties null sent as {{}} for brick(s): {', '.join(filled)}", file=sys.stderr)
     return body
 
 
-def _pick(resp, fields, unique=False):
-    """Keep only the named top-level fields of an object, or of every row of `items`; with unique, drop
-    repeated rows."""
-    keep = lambda o: {k: o[k] for k in fields if k in o} if isinstance(o, dict) else o
+def _rows(resp):
+    """The rows of a list answer: a bare array, or the `items` of an object; None for any other answer."""
+    if isinstance(resp, list):
+        return resp
     if isinstance(resp, dict) and isinstance(resp.get("items"), list):
+        return resp["items"]
+    return None
+
+
+def _pick(resp, fields, unique=False):
+    """Keep only the named top-level fields of an object, or of every row of a list answer; with unique,
+    drop repeated rows."""
+    keep = lambda o: {k: o[k] for k in fields if k in o} if isinstance(o, dict) else o
+    if _rows(resp) is not None:
         rows, seen = [], set()
-        for x in resp["items"]:
+        for x in _rows(resp):
             row = keep(x)
             sig = json.dumps(row, sort_keys=True, ensure_ascii=False)
             if not unique or sig not in seen:
                 seen.add(sig)
                 rows.append(row)
+        if isinstance(resp, list):
+            return rows
         out = {**{k: v for k, v in resp.items() if k != "items"}, "items": rows}
         if len(rows) < len(resp["items"]):
             out["duplicates_dropped"] = len(resp["items"]) - len(rows)
@@ -458,14 +470,18 @@ def _home_rel(f):
 def _summary(resp, size):
     """A long answer in short: its size, its top-level fields, and one line per row of a list."""
     lines = [f"long answer ({size} characters), not printed; the whole answer is in the saved file (below)"]
-    if isinstance(resp, dict):
-        rows = resp.get("items") if isinstance(resp.get("items"), list) else None
-        lines.append("fields: " + ", ".join(f"{k}={v!r}" if not isinstance(v, (dict, list)) else f"{k}[{len(v)}]"
+    rows = _rows(resp)
+    if isinstance(resp, list):
+        lines.append(f"rows: {len(rows)}")
+    if isinstance(resp, dict) or rows is not None:
+        if isinstance(resp, dict):
+            lines.append("fields: " + ", ".join(f"{k}={v!r}" if not isinstance(v, (dict, list)) else f"{k}[{len(v)}]"
                                             for k, v in resp.items()))
         for r in (rows or [])[:100]:
             if isinstance(r, dict):
-                lines.append("  " + "  ".join(str(r[k]) for k in ("id", "sid", "name", "status", "version",
-                                                                  "is_published", "updated_at") if k in r))
+                known = [str(r[k]) for k in ("id", "sid", "name", "status", "version", "is_published", "updated_at") if k in r]
+                lines.append("  " + "  ".join(known or [f"{k}={v}" for k, v in r.items()
+                                                         if not isinstance(v, (dict, list))][:3]))
         if rows and len(rows) > 100:
             lines.append(f"  … {len(rows) - 100} more rows")
     return "\n".join(lines)
@@ -553,6 +569,39 @@ def _edit_body(body, from_path, keep, unset, sets, field_types=lambda parts: set
     return body
 
 
+QUIET_EVENTS = {"tts_delta", "recognition_interim"}
+
+
+def _watch(c, comm_id, seconds, after):
+    """One batch of live call events: one line per event (the noisy kinds are only counted), the last seq, and
+    whether the call ended. All events of the batch go to one file of the work folder."""
+    import live
+    op = "StreamCommunicationEvents"
+    method, path, _ = c.ops[op]
+    c.guard(method, op)
+    url_path = path.replace("{id}", urllib.parse.quote(comm_id, safe=""))
+    events, end = live.watch(c.profile_name, c.profile, url_path, seconds, after)
+    quiet = {}
+    for ev in events:
+        if ev.get("type") in QUIET_EVENTS:
+            quiet[ev["type"]] = quiet.get(ev["type"], 0) + 1
+            continue
+        payload = json.dumps(ev.get("payload"), ensure_ascii=False) if ev.get("payload") is not None else ""
+        brick = f"{ev.get('brick_type', '')}:{ev.get('brick_id', '')}" if ev.get("brick_id") else ""
+        print(f"{ev.get('seq')}  {ev.get('timestamp', '')}  {ev.get('type')}  {brick}  {payload[:160]}".rstrip())
+    if quiet:
+        print("also: " + ", ".join(f"{k} ×{n}" for k, n in sorted(quiet.items())))
+    last = events[-1].get("seq") if events else after
+    state = {"ended": "the call ended: the stream closed normally",
+             "deadline": f"still running after {seconds} s: call watch again with --after {last}" if last >= 0 else
+                         f"nothing to stream after {seconds} s: the call has not started to dial, or the id is wrong "
+                         "(check it with GetCommunication)"}.get(end, end)
+    print(f"events: {len(events)} · last seq: {last} · {state}")
+    if c.work and events:
+        c._finish(op, method, url_path, None, 101, {"after": after, "end": end, "events": events})
+        print(f"saved: {_home_rel(c.last_log)}", file=sys.stderr)
+
+
 def cli(scope, argv=None):
     import argparse
     ap = argparse.ArgumentParser(prog=f"{'account' if scope == 'a' else 'tenant'}_api.py",
@@ -573,6 +622,13 @@ def cli(scope, argv=None):
     p = sub.add_parser("show", help="method, path, parameters and body schema of one operation, $ref resolved")
     p.add_argument("operation")
     p.add_argument("--depth", type=int, default=4, help="how many levels of $ref to resolve (default 4)")
+    if scope == "a":
+        p = sub.add_parser("watch", help="read the live events of a call (StreamCommunicationEvents) for up to --for "
+                                         "seconds, or until the call ends; print them in one batch")
+        p.add_argument("id", help="the communication id")
+        p.add_argument("--for", dest="seconds", type=int, default=60, help="seconds to read before returning (default 60)")
+        p.add_argument("--after", type=int, default=-1, help="skip events with seq up to this one (the last seq of the "
+                                                             "previous batch)")
     for name in ("check", "call"):
         p = sub.add_parser(name, help="check only" if name == "check" else "check, then send")
         p.add_argument("operation")
@@ -592,7 +648,7 @@ def cli(scope, argv=None):
                        "without it, such an answer goes to the work folder next to the request record")
         p.add_argument("--form", action="append", default=[], metavar="NAME=VALUE", help="multipart text part")
         p.add_argument("--file", action="append", default=[], metavar="NAME=PATH", help="multipart file part")
-        p.add_argument("--fields", metavar="A,B,…", help="print only these top-level fields (of every row of a list)")
+        p.add_argument("--fields", metavar="A,B,…", help="print only these top-level fields (of every row of a list); shorten a long list first with a server filter in -q, such as lang=")
         p.add_argument("--unique", action="store_true", help="with --fields, drop rows that repeat")
         p.add_argument("--print", action="store_true", help="print the whole answer even when it is long")
     a = ap.parse_args(_globals_first(list(sys.argv[1:] if argv is None else argv)))
@@ -611,6 +667,8 @@ def cli(scope, argv=None):
         for oid, m, p, s in c.find(a.text):
             print(f"{oid:40} {m:6} {p}  {s}")
         return
+    if a.cmd == "watch":
+        return _watch(c, a.id, a.seconds, a.after)
     schemas = (c.spec.get("components") or {}).get("schemas") or {}
     if a.cmd == "schema":
         name = next((n for n in schemas if n == a.name), None) or next((n for n in schemas if n.lower() == a.name.lower()), None)
@@ -681,7 +739,7 @@ def cli(scope, argv=None):
     where = _home_rel(saved) if saved else None
     if a.fields and status < 400:
         names = [f.strip() for f in a.fields.split(",") if f.strip()]
-        rows = resp.get("items") if isinstance(resp, dict) and isinstance(resp.get("items"), list) else [resp]
+        rows = _rows(resp) if _rows(resp) is not None else [resp]
         absent = [n for n in names if not any(isinstance(r, dict) and n in r for r in rows)]
         if absent and any(isinstance(r, dict) for r in rows):
             first = next(r for r in rows if isinstance(r, dict))

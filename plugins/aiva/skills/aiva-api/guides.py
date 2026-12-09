@@ -2,7 +2,7 @@
 
 The docs portal serves the guides of this skill under /skill/aiva-v3-api/: an index.json with the
 size and sha256 of each file, the API version the guides were checked against (`guides_api`) and the
-lowest plugin version that reads them (`min_plugin`). This module keeps a copy under
+lowest plugin version that reads them (`min_plugin`), and the plugin version this portal build carries (`latest_plugin`). This module keeps a copy under
 $HOME/.aiva/cache/<host>/guides/ and checks the index at most every 4 hours, at once when the API version or the plugin version
 changes, and on every call while it has no complete copy. It downloads only a file whose size or sha256 changed, and replaces the copy only
 when every file downloaded and matched the index, so the cache is always one complete version.
@@ -29,6 +29,22 @@ def plugin_version():
 
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def newer_plugin(home):
+    """A line that names a newer plugin version, read from the cached guide indexes, or None."""
+    latest = None
+    for f in (home / "cache").glob("*/guides/index.json"):
+        try:
+            v = json.loads(f.read_text()).get("latest_plugin")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if v and vkey(v) > vkey(latest):
+            latest = v
+    if latest and vkey(latest) > vkey(plugin_version()):
+        return (f"plugin update: aiva {latest} is out, this is {plugin_version()}. "
+                "Tell the user and give the steps of SKILL.md, *Update*.")
+    return None
 
 
 class Guides:
@@ -145,7 +161,7 @@ REF_SCHEMA = re.compile(r"`schema ([A-Z][A-Za-z0-9]+)")
 REF_NAME = re.compile(r"`([A-Z][a-z]+[A-Z][A-Za-z0-9]+)`")
 
 
-def check(g, ops, schemas, pages):
+def check(g, ops, schemas, pages, skip=()):
     """Each reference of the guides in use that does not resolve: an operation or a schema the cached
     specification lacks, a page or a section the portal copy lacks. ops is a set of operation ids,
     pages maps a page slug to its section anchors; an empty argument skips that kind. The docs build
@@ -153,6 +169,8 @@ def check(g, ops, schemas, pages):
     _, _, path = g.need()
     out = []
     for name in g.names():
+        if name.startswith(tuple(skip)):
+            continue
         for n, line in enumerate(path(name).read_text().split("\n"), 1):
             at = f"{name}:{n}"
             if pages:
@@ -196,6 +214,8 @@ def cmd(a, home, host, docs_base):
     note = g.sync(force=a.name == "sync")
     if note:
         print(note, file=sys.stderr if a.name not in (None, "sync") else sys.stdout)
+    if newer := newer_plugin(home):
+        print(newer, file=sys.stderr)
     where, api, path = g.need()
     if a.name in (None, "sync"):
         print(f"source: {where}; checked against API {api}")

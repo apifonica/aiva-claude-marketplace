@@ -27,6 +27,8 @@ Every time this skill starts, before the first request:
 1. Read the profiles (`profiles` in the desktop app, `auth.py list` in a terminal).
 2. Write one line: `AIVA API connector started. Current profile: <name> (<key level> key)`, for example
    `AIVA API connector started. Current profile: main (account key)`. No host, no environment, no test or live mark.
+   When the profiles end with a `plugin update:` line, add one more line with the new version and
+   the steps of *Update* below.
    When there is exactly one profile and it is not selected, select it with `profile_use` (`auth.py use <profile>`)
    and write the line for it. When there are several and none is selected, write
    `AIVA API connector started. No profile selected.` and go to step 4.
@@ -125,6 +127,7 @@ This file is data. Never change the code of the plugin to fix a parse.
 
 ```text
 account_api.py ops <text>                 find operations by id, path or summary
+account_api.py watch <com id> [--for 60] [--after SEQ]  live events of a call, one batch per call
 account_api.py show <operationId>         method, path, the whole description of the operation and its group, parameters,
                                           JSON or multipart body schema ($ref resolved; --depth N)
 account_api.py schema <Name> [--depth N]  one schema by name, $ref resolved (bricks: Constructor<Type>V1Properties)
@@ -210,7 +213,7 @@ example `mcp__…plugin_aiva_aiva-mcp__run`); when they are deferred, load them 
 | `profile_mark` | records whether the profile works in a test account (ask the user first) |
 | `profile_remove` | deletes a profile and its key after the user confirms in a dialog |
 | `profile_check` | one read request with the selected key |
-| `run_read` | runs `account_api.py`, `tenant_api.py` or `home.py` on the Mac with the arguments you give, and returns its output; it refuses any API request other than GET, `home.py write` and `lessons add` |
+| `run_read` | runs `account_api.py`, `tenant_api.py` or `home.py` on the Mac with the arguments you give, and returns its output; it refuses any API request other than GET or an operation the specification marks `x-stores-nothing` (a validation, for example), and `home.py write` and `lessons add` |
 | `run_write` | the same, and it also sends POST, PUT, PATCH and DELETE requests and writes files; use it only for a change the user agreed to |
 | `open_file` | opens a file under `~/.aiva/work` with its default app on macOS, Windows or Linux (a voice sample plays), or shows it in the file manager |
 
@@ -412,7 +415,7 @@ end of the task: it writes a report file for the plugin authors with no key and 
 ## Update
 
 When a check says the plugin is too old (for example `the portal guides need plugin X or newer`),
-or the user asks how to update, give these steps:
+a `plugin update:` line names a newer version, or the user asks how to update, give these steps:
 
 - **Claude desktop app.** Plugins → Add → Manage marketplaces. Next to `claude-marketplace`, open
   `⋯` and sync it. Check that the synced commit changed. Then open `aiva` in *Your plugins* and

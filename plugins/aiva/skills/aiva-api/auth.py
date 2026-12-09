@@ -24,6 +24,8 @@ The key is typed into a hidden prompt, read only when a request is sent and neve
 import argparse, getpass, json, os, platform, stat, subprocess, sys, time, urllib.error, urllib.request
 from pathlib import Path
 
+import guides
+
 SERVICE = "aiva-api"
 
 
@@ -42,6 +44,15 @@ def plugin_version():
 
 USER_AGENT = (f"AIVA-Claude-Plugin/{plugin_version()} ({'mcp' if os.environ.get('AIVA_MCP') else 'cli'}; "
               f"python/{platform.python_version()}; {sys.platform})")
+
+
+def user_agent(p):
+    """USER_AGENT with the user and the account of the profile, so the gateway log tells callers apart."""
+    o = p.get("owner", {})
+    ids = [f"{k}={v}" for k, v in (("usr", o.get("user_sid")), ("acc", p.get("account_sid") or o.get("account_sid"))) if v]
+    return USER_AGENT if not ids else USER_AGENT.replace(" (", f" ({'; '.join(ids)}; ", 1)
+
+
 _opener = urllib.request.build_opener()
 _opener.addheaders = [("User-Agent", USER_AGENT)]
 urllib.request.install_opener(_opener)
@@ -125,6 +136,9 @@ def get_key(name, p):
     try:
         key = kr.get_password(service(name), name)
     except Exception as e:
+        if "-128" in str(e):
+            sys.exit("access to the key was denied in the macOS Keychain dialog. Run the request again and press "
+                     "Always Allow (or Allow) when the dialog asks for the AIVA key.")
         sys.exit(f"the system key store refused the read ({type(e).__name__}: {e}).\n"
                  "  In a Claude Code sandbox the key store is not reachable: run without the sandbox.\n"
                  f"  Or keep this key in a file:  python3 auth.py add {name} --insecure-file")
@@ -133,10 +147,21 @@ def get_key(name, p):
     return key
 
 
+_described = set()
+
+
 def request(name, p, method, path, body=None, raw=None, content_type=None):
     """Send one request. `body` is sent as JSON; `raw` bytes are sent as they are, with `content_type`."""
     key = get_key(name, p)
-    headers = {"Authorization": "Bearer " + key, "Content-Type": content_type or "application/json"}
+    if ("user_sid" not in p.get("owner", {}) and p.get("level") != "unknown" and path != "/v1/a/profile"
+            and name not in _described):
+        _described.add(name)
+        try:
+            describe(name, p)
+        except (OSError, SystemExit):
+            pass
+    headers = {"Authorization": "Bearer " + key, "Content-Type": content_type or "application/json",
+               "User-Agent": user_agent(p)}
     if p.get("account_sid") and path.startswith("/v1/a/"):
         headers["X-Account-Sid"] = p["account_sid"]
     if p.get("tenant_sid") and path.startswith("/v1/t/"):
@@ -226,6 +251,8 @@ def cmd_list(a):
         checked = f"checked {p['checked_at']}" if p.get("checked_at") else "never checked"
         print(f"{mark} {n}  {level}  {email}  {target}  {kind}  {checked}  {p['storage']}  "
               f"{p.get('base', DEFAULT_BASE)}".rstrip())
+    if newer := guides.newer_plugin(HOME):
+        print(newer)
 
 
 def describe(name, p):
@@ -237,6 +264,7 @@ def describe(name, p):
         user = body.get("user") or {}
         p["level"] = user.get("level") or "unknown"
         p["owner"] = {k: v for k, v in {
+            "user_sid": user.get("sid"),
             "email": user.get("email"),
             "account_sid": (body.get("account") or {}).get("sid") or user.get("account_sid"),
             "partner_sid": (body.get("partner") or {}).get("sid") or user.get("partner_sid"),
@@ -247,7 +275,7 @@ def describe(name, p):
         p["checked_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     cfg = load()
     if name in cfg["profiles"]:
-        cfg["profiles"][name] = p
+        cfg["profiles"][name].update({k: p[k] for k in ("level", "owner", "checked_at") if k in p})
         save(cfg)
     return status, body
 

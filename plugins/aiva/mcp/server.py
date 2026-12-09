@@ -19,7 +19,7 @@ os.environ["AIVA_MCP"] = "1"
 sys.path.insert(0, str(SKILL))
 import auth  # noqa: E402
 
-VERSION = "0.0.2"
+VERSION = "0.0.3"
 SCRIPTS = ("account_api.py", "tenant_api.py", "home.py")
 STDOUT_LIMIT = 60000
 RUN_TIMEOUT = 600
@@ -43,7 +43,7 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"profile": NAME}, "required": ["profile"]}},
     {"name": "profile_check", "description": "One read request with the key of a profile (default: the selected one).",
      "inputSchema": {"type": "object", "properties": {"profile": NAME}}},
-    {"name": "run_read", "description": "Read only. Run account_api.py, tenant_api.py or home.py of the aiva skill on this computer, exactly as on the command line; the client refuses any API request other than GET, and home.py write and lessons add. Use it for every read, show, schema, check, docs and guide call. Returns exit code, stdout and stderr. Starts in ~/.aiva, so file paths are relative to ~/.aiva (for example --body work/scenario/new-demo/scenario.json). Every API answer is saved whole in a file under ~/.aiva/work and stderr names it; an answer that is not JSON (audio, CSV) is saved byte for byte as its own file (stderr: 'body file: …'), to be opened with open_file; a long answer prints a summary; read parts with home.py json <file> <path>. stdout is cut after 60000 characters. With no profile selected, the user is asked in a macOS dialog. home.py docs reads the docs portal by page, section and operation; home.py docs images <page> <n> returns the image itself. home.py guide <name> prints a guide of the skill (map, scenario, agent, diagnose, sms, results, tenant), downloaded from the docs portal and cached.",
+    {"name": "run_read", "description": "Read only. Run account_api.py, tenant_api.py or home.py of the aiva skill on this computer, exactly as on the command line; the client refuses any API request other than GET or an operation the specification marks x-stores-nothing (a validation, for example), and home.py write and lessons add. Use it for every read, show, schema, check, docs and guide call. Returns exit code, stdout and stderr. Starts in ~/.aiva, so file paths are relative to ~/.aiva (for example --body work/scenario/new-demo/scenario.json). Every API answer is saved whole in a file under ~/.aiva/work and stderr names it; an answer that is not JSON (audio, CSV) is saved byte for byte as its own file (stderr: 'body file: …'), to be opened with open_file; a long answer prints a summary; read parts with home.py json <file> <path>. stdout is cut after 60000 characters. With no profile selected, the user is asked in a macOS dialog. home.py docs reads the docs portal by page, section and operation; home.py docs images <page> <n> returns the image itself. home.py guide <name> prints a guide of the skill (map, scenario, agent, diagnose, sms, results, tenant), downloaded from the docs portal and cached.",
      "inputSchema": {"type": "object", "properties": {
          "script": {"type": "string", "enum": list(SCRIPTS)},
          "args": {"type": "array", "items": {"type": "string"}, "description": 'for example ["call", "GetScenario", "-p", "id=scn_…"]'},
