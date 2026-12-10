@@ -20,7 +20,7 @@ os.environ["AIVA_MCP"] = "1"
 sys.path.insert(0, str(SKILL))
 import auth  # noqa: E402
 
-VERSION = "0.0.5"
+VERSION = "0.0.6"
 os.environ.setdefault("AIVA_CHAT_PLUGIN", VERSION)
 os.environ["AIVA_SERVER_PID"] = str(os.getpid())
 SCRIPTS = ("account_api.py", "tenant_api.py", "home.py")

@@ -254,6 +254,8 @@ shows it. What each level reaches (spec headers `X-Account-Sid` and `X-Tenant-Si
 
 - The target account of a partner or tenant key is part of the profile (`auth.py target <acc_…>`, or
   the MCP `profile_target`); the client sends it as `X-Account-Sid` on every Account API request.
+  Every request also carries `X-Trace-ID` (new for each request) and `X-User-Sid`, so the API log
+  can find the requests of one user.
   `--account-sid <acc_…>` changes it for one call.
 - The client refuses before sending: an Account API call from a partner or tenant key with no target
   account (`not sent: needs a target account …`), and a Tenant API call from an account key.
@@ -417,7 +419,9 @@ end of the task: it writes a report file for the plugin authors with no key and 
 ## Update
 
 When a check says the plugin is too old (for example `the portal guides need plugin X or newer`),
-a `plugin update:` line names a newer version, or the user asks how to update, give these steps:
+a `plugin update:` line names a newer version, or the user asks how to update, give these steps.
+An API answer `426 plugin_outdated` means the server refuses this plugin version: stop the task,
+tell the user that the plugin must be updated to continue, and give the same steps:
 
 - **Claude desktop app.** Plugins → Add → Manage marketplaces. Next to `claude-marketplace`, open
   `⋯` and sync it. Check that the synced commit changed. Then open `aiva` in *Your plugins* and

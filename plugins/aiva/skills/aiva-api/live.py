@@ -23,9 +23,7 @@ def _connect(profile_name, profile, path, timeout):
     nonce = base64.b64encode(os.urandom(16)).decode()
     headers = {"Host": base.netloc, "Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Key": nonce,
                "Sec-WebSocket-Version": "13", "Authorization": "Bearer " + auth.get_key(profile_name, profile),
-               "User-Agent": auth.user_agent(profile)}
-    if profile.get("account_sid"):
-        headers["X-Account-Sid"] = profile["account_sid"]
+               "User-Agent": auth.USER_AGENT, **auth.trace_headers(profile)}
     sock.sendall((f"GET {path} HTTP/1.1\r\n" + "".join(f"{k}: {v}\r\n" for k, v in headers.items()) + "\r\n").encode())
     head = b""
     while b"\r\n\r\n" not in head:

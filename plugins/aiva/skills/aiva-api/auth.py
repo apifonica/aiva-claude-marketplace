@@ -6,7 +6,7 @@ names the selected profile ("profile"), so no tool takes a profile flag, and lis
 profiles ("profiles": storage, base URL, the key level and owner read from GetProfile, the target
 account; never a key).
 A tenant or partner key reaches several accounts: the target account (`auth.py target`) is sent as
-X-Account-Sid on every Account API request. An account key needs none.
+X-Account-Sid on every Account API request. An account key sends its own account there.
 The key itself is stored in the system keyring (macOS Keychain, Windows Credential
 Manager, Linux Secret Service) through the Python package `keyring`. A profile
 added with --insecure-file keeps the key in $HOME/.aiva-keys/<profile>.key instead.
@@ -21,7 +21,7 @@ added with --insecure-file keeps the key in $HOME/.aiva-keys/<profile>.key inste
 
 The key is typed into a hidden prompt, read only when a request is sent and never printed.
 """
-import argparse, atexit, getpass, json, os, platform, stat, subprocess, sys, time, urllib.error, urllib.request
+import argparse, atexit, getpass, json, os, platform, stat, subprocess, sys, time, urllib.error, urllib.request, uuid
 from pathlib import Path
 
 import guides
@@ -46,11 +46,16 @@ USER_AGENT = (f"AIVA-Claude-Plugin/{plugin_version()} ({'mcp' if os.environ.get(
               f"python/{platform.python_version()}; {sys.platform})")
 
 
-def user_agent(p):
-    """USER_AGENT with the user and the account of the profile, so the gateway log tells callers apart."""
+def trace_headers(p, account=True):
+    """The headers the gateway log keeps as separate fields: a new trace id per request, the user and the account."""
     o = p.get("owner", {})
-    ids = [f"{k}={v}" for k, v in (("usr", o.get("user_sid")), ("acc", p.get("account_sid") or o.get("account_sid"))) if v]
-    return USER_AGENT if not ids else USER_AGENT.replace(" (", f" ({'; '.join(ids)}; ", 1)
+    h = {"X-Trace-ID": str(uuid.uuid4())}
+    if o.get("user_sid"):
+        h["X-User-Sid"] = o["user_sid"]
+    acc = p.get("account_sid") or (o.get("account_sid") if p.get("level") == "account" else None)
+    if account and acc:
+        h["X-Account-Sid"] = acc
+    return h
 
 
 _opener = urllib.request.build_opener()
@@ -163,9 +168,7 @@ def request(name, p, method, path, body=None, raw=None, content_type=None):
         except (OSError, SystemExit):
             pass
     headers = {"Authorization": "Bearer " + key, "Content-Type": content_type or "application/json",
-               "User-Agent": user_agent(p)}
-    if p.get("account_sid") and path.startswith("/v1/a/"):
-        headers["X-Account-Sid"] = p["account_sid"]
+               "User-Agent": USER_AGENT, **trace_headers(p, account=path.startswith("/v1/a/"))}
     if p.get("tenant_sid") and path.startswith("/v1/t/"):
         headers["X-Tenant-Sid"] = p["tenant_sid"]
     data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
