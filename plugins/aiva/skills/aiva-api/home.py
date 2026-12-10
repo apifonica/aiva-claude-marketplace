@@ -23,6 +23,7 @@ session), the MCP tools `run_read` and `run_write` start this script on the comp
   home.py guide sync                    check the portal for a new version of the guides now
   home.py guide check                   every reference of the guides against the running specification
                                         and the portal copy
+  home.py skill                         the SKILL.md of the installed plugin, for a chat that started before an update
   home.py lessons [WORDS] [--all]       the active lessons (or all), those that name WORDS or an operation
   home.py lessons add --rule TEXT [--op A,B] [--symptom TEXT] [--source REF]   add one lesson in the fixed form
   home.py lessons compacted             record that the lessons were compacted today
@@ -456,6 +457,15 @@ def cmd_report(a):
     print(f"wrote {out.relative_to(HOME)}: fill in Summary, What happened and Findings, write the whole file back with home.py write, then show it to the user")
 
 
+def cmd_skill(a):
+    """The SKILL.md of the installed plugin, for a chat that holds the text of an older one."""
+    mark = guides.chat_mark(HOME)
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    mark.touch()
+    print(f"aiva {guides.plugin_version()} SKILL.md: it replaces the aiva-api SKILL.md loaded at the start of this chat\n")
+    sys.stdout.write((Path(__file__).resolve().parent / "SKILL.md").read_text())
+
+
 def cmd_write(a):
     f = inside(a.path)
     rel = f.relative_to(HOME.resolve())
@@ -486,6 +496,7 @@ def main():
     ds.add_parser("refresh")
     q = ds.add_parser("raw"); q.add_argument("path")
     p = sub.add_parser("guide"); p.add_argument("name", nargs="?", help="a guide, sync or check")
+    sub.add_parser("skill")
     p = sub.add_parser("report"); p.add_argument("--last", type=int, default=30)
     p = sub.add_parser("lessons"); p.add_argument("words", nargs="*"); p.add_argument("--all", action="store_true")
     for o in ("--rule", "--op", "--symptom", "--source"):
@@ -495,7 +506,7 @@ def main():
         sys.exit(f"home.py {a.cmd} writes a file: this run is read only (MCP run_read); use run_write")
     HOME.mkdir(exist_ok=True)
     {"changelog": cmd_changelog, "ls": cmd_ls, "grep": cmd_grep, "cat": cmd_cat, "json": cmd_json, "write": cmd_write,
-     "docs": cmd_docs, "guide": cmd_guide, "lessons": cmd_lessons, "report": cmd_report}[a.cmd](a)
+     "docs": cmd_docs, "guide": cmd_guide, "skill": cmd_skill, "lessons": cmd_lessons, "report": cmd_report}[a.cmd](a)
 
 
 if __name__ == "__main__":

@@ -21,7 +21,7 @@ added with --insecure-file keeps the key in $HOME/.aiva-keys/<profile>.key inste
 
 The key is typed into a hidden prompt, read only when a request is sent and never printed.
 """
-import argparse, getpass, json, os, platform, stat, subprocess, sys, time, urllib.error, urllib.request
+import argparse, atexit, getpass, json, os, platform, stat, subprocess, sys, time, urllib.error, urllib.request
 from pathlib import Path
 
 import guides
@@ -59,6 +59,8 @@ urllib.request.install_opener(_opener)
 HOME = Path.home() / ".aiva"
 PROFILES = HOME / "config.json"
 KEYS = Path.home() / ".aiva-keys"
+if Path(sys.argv[0]).name in ("account_api.py", "tenant_api.py", "home.py"):
+    atexit.register(lambda: (note := guides.chat_note(HOME)) and print(note, file=sys.stderr))
 
 
 def load():
@@ -253,6 +255,8 @@ def cmd_list(a):
               f"{p.get('base', DEFAULT_BASE)}".rstrip())
     if newer := guides.newer_plugin(HOME):
         print(newer)
+    if note := guides.chat_note(HOME):
+        print(note)
 
 
 def describe(name, p):

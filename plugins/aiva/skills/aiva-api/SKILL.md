@@ -29,6 +29,8 @@ Every time this skill starts, before the first request:
    `AIVA API connector started. Current profile: main (account key)`. No host, no environment, no test or live mark.
    When the profiles end with a `plugin update:` line, add one more line with the new version and
    the steps of *Update* below.
+   When any answer carries an `instructions update:` line, run `home.py skill` at once (`run_read`),
+   read its output whole and follow it in place of this text.
    When there is exactly one profile and it is not selected, select it with `profile_use` (`auth.py use <profile>`)
    and write the line for it. When there are several and none is selected, write
    `AIVA API connector started. No profile selected.` and go to step 4.
@@ -419,7 +421,9 @@ a `plugin update:` line names a newer version, or the user asks how to update, g
 
 - **Claude desktop app.** Plugins → Add → Manage marketplaces. Next to `claude-marketplace`, open
   `⋯` and sync it. Check that the synced commit changed. Then open `aiva` in *Your plugins* and
-  update it. If the version of `aiva` does not change, remove the plugin, install it again from the
+  update it. An open chat needs no restart: at the next call the MCP server restarts itself with the
+  new code, and the answer carries an `instructions update:` line that loads the new instructions.
+  If the version of `aiva` does not change, remove the plugin, install it again from the
   marketplace, and start a new chat. Profiles and keys stay: they live in the system key store and
   `~/.aiva`, not in the plugin.
 - **Claude Code.** `/plugin marketplace update apifonica`, then `/plugin update aiva@apifonica`,

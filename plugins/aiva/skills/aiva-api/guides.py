@@ -10,7 +10,7 @@ when every file downloaded and matched the index, so the cache is always one com
 The plugin carries no copy of the guides. A guide is read from the cache while it is complete and this
 plugin is not older than `min_plugin`. With no usable cache, the guide command says so and stops.
 """
-import hashlib, json, re, sys, time, urllib.error, urllib.request
+import hashlib, json, os, re, sys, time, urllib.error, urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -25,6 +25,27 @@ def vkey(v):
 def plugin_version():
     f = HERE.parents[1] / ".claude-plugin" / "plugin.json"
     return json.loads(f.read_text()).get("version", "0") if f.exists() else "0"
+
+
+def chat_mark(home):
+    """The file that records that this chat read the SKILL.md of the installed version. A chat is its
+    MCP server process: a server older than 0.0.5 sets no AIVA_SERVER_PID, but it is the parent of the script."""
+    chat = os.environ.get("AIVA_SERVER_PID") or str(os.getppid())
+    return home / "cache" / "skill-read" / f"{chat}-{plugin_version()}"
+
+
+def chat_note(home):
+    """A line for a chat that started with an older plugin: the app updated the files in place, but it
+    keeps the SKILL.md text it loaded at the start of the chat. A server older than 0.0.5 passes no
+    AIVA_CHAT_PLUGIN; only such a server runs scripts of this version without it."""
+    if os.environ.get("AIVA_MCP") != "1":
+        return None
+    started = os.environ.get("AIVA_CHAT_PLUGIN") or "0.0.4 or older"
+    if vkey(plugin_version()) <= vkey(started) or chat_mark(home).exists():
+        return None
+    return (f"instructions update: aiva {plugin_version()} is installed, this chat started with {started}. "
+            "Run home.py skill now, read its output whole, and follow it in place of the aiva-api SKILL.md "
+            "loaded at the start of this chat. No new chat is needed.")
 
 
 def sha256(data):

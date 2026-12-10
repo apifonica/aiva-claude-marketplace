@@ -15,11 +15,14 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 SKILL = Path(__file__).resolve().parent.parent / "skills" / "aiva-api"
+PLUGIN_JSON = Path(__file__).resolve().parent.parent / ".claude-plugin" / "plugin.json"
 os.environ["AIVA_MCP"] = "1"
 sys.path.insert(0, str(SKILL))
 import auth  # noqa: E402
 
-VERSION = "0.0.4"
+VERSION = "0.0.5"
+os.environ.setdefault("AIVA_CHAT_PLUGIN", VERSION)
+os.environ["AIVA_SERVER_PID"] = str(os.getpid())
 SCRIPTS = ("account_api.py", "tenant_api.py", "home.py")
 STDOUT_LIMIT = 60000
 RUN_TIMEOUT = 600
@@ -292,8 +295,53 @@ def reply(id_, result=None, error=None):
     sys.stdout.flush()
 
 
+class Stdin:
+    """Lines from fd 0 with our own buffer, so the bytes read past the current line survive a re-exec."""
+
+    def __init__(self):
+        self.buf = base64.b64decode(os.environ.pop("AIVA_STDIN_REST", ""))
+
+    def __iter__(self):
+        while True:
+            while b"\n" in self.buf:
+                line, self.buf = self.buf.split(b"\n", 1)
+                yield line.decode(errors="replace")
+            chunk = os.read(0, 65536)
+            if not chunk:
+                return
+            self.buf += chunk
+
+
+def disk_version():
+    try:
+        return json.loads(PLUGIN_JSON.read_text()).get("version")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def vkey(v):
+    return tuple(int(x) for x in re.findall(r"\d+", str(v or "0"))[:3])
+
+
+def reexec(line, stdin):
+    """The app updated the plugin in place while this chat runs: replace this process with the new
+    server.py. The pid and the pipes stay, so the app keeps the connection; the new process answers
+    this request first. Once per version, so a broken install cannot loop."""
+    new = disk_version()
+    if os.name == "nt" or vkey(new) <= vkey(VERSION) or os.environ.get("AIVA_REEXEC") == new:
+        return
+    os.environ["AIVA_REEXEC"] = new
+    os.environ["AIVA_STDIN_REST"] = base64.b64encode(line.encode() + b"\n" + stdin.buf).decode()
+    sys.stdout.flush()
+    os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve())])
+
+
 def main():
-    for line in sys.stdin:
+    if os.environ.get("AIVA_REEXEC") == VERSION:
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}) + "\n")
+        sys.stdout.flush()
+    stdin = Stdin()
+    for line in stdin:
         if not line.strip():
             continue
         try:
@@ -309,11 +357,12 @@ def main():
             continue
         if method == "initialize":
             reply(id_, {"protocolVersion": (req.get("params") if isinstance(req.get("params"), dict) else {}).get("protocolVersion", "2025-06-18"),
-                        "capabilities": {"tools": {}}, "serverInfo": {"name": "aiva-mcp", "version": VERSION}})
+                        "capabilities": {"tools": {"listChanged": True}}, "serverInfo": {"name": "aiva-mcp", "version": VERSION}})
         elif method == "tools/list":
             reply(id_, {"tools": TOOLS})
         elif method == "tools/call":
-            params = req.get("params") if isinstance(req.get("params"), dict) else {}
+            reexec(line, stdin)
+            params =req.get("params") if isinstance(req.get("params"), dict) else {}
             try:
                 out = run_tool(params.get("name"), params.get("arguments") or {})
                 images = out.pop("_images", []) if isinstance(out, dict) else []
