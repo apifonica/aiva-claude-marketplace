@@ -8,7 +8,7 @@
     {
       "name": "aiva",
       "source": "./plugins/aiva",
-      "version": "0.0.3",
+      "version": "0.0.4",
       "description": "Work with AIVA (Apifonica Voice Agents, v3) through the Apifonica API with your own API key: scenarios, agents, routings, contacts, segments, automations, test calls. Keys stay in the system key store (macOS Keychain, Windows Credential Manager, Linux Secret Service)."
     }
   ]
